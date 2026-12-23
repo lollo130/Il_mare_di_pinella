@@ -159,8 +159,34 @@
           </div>
           <div class="actions">
             <button type="submit" class="btn btn--cobalt" id="l-btn">Entra</button>
+            <button type="button" class="linkbtn" id="l-forgot">Password dimenticata?</button>
           </div>
           <p class="msg msg--err" id="l-msg"></p>
+        </form>
+      </div>
+    </section>
+
+    <!-- ====== NUOVA PASSWORD (dopo il link ricevuto via email) ====== -->
+    <section id="recovery" class="login-wrap" hidden>
+      <div class="card">
+        <h2>Scegli una nuova password</h2>
+        <p style="opacity:.75;font-size:.88rem;margin:-.5rem 0 1rem">
+          Sei arrivata qui dal link di recupero. Imposta la nuova password: da
+          adesso userai questa per entrare.
+        </p>
+        <form id="rec-form">
+          <div class="field">
+            <label for="r-pw">Nuova password <span class="hint">(almeno 8 caratteri)</span></label>
+            <input type="password" id="r-pw" autocomplete="new-password" minlength="8" required />
+          </div>
+          <div class="field">
+            <label for="r-pw2">Ripetila</label>
+            <input type="password" id="r-pw2" autocomplete="new-password" minlength="8" required />
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn btn--cobalt" id="r-btn">Salva password</button>
+          </div>
+          <p class="msg" id="r-msg"></p>
         </form>
       </div>
     </section>
@@ -404,17 +430,29 @@
     }
 
     /* ---------- SESSIONE ---------- */
+    const recoveryView = $("#recovery");
+    // Arrivando dal link di recupero, Supabase apre una sessione speciale che
+    // serve solo a cambiare la password: in quel caso mostriamo il form apposito
+    // invece del pannello, altrimenti si entrerebbe senza aver scelto nulla.
+    let inRecovery = location.hash.includes("type=recovery");
+
     async function init() {
       const { data: { session } } = await sb.auth.getSession();
       show(session);
-      sb.auth.onAuthStateChange((_e, s) => show(s));
+      sb.auth.onAuthStateChange((evento, s) => {
+        if (evento === "PASSWORD_RECOVERY") inRecovery = true;
+        if (evento === "SIGNED_OUT") inRecovery = false;
+        show(s);
+      });
     }
     function show(session) {
       const on = !!session;
+      const recupero = on && inRecovery;
+      recoveryView.hidden = !recupero;
       loginView.hidden = on;
-      appView.hidden = !on;
+      appView.hidden = !on || recupero;
       logoutBtn.hidden = !on;
-      if (on) { $("#who").textContent = session.user.email; loadList(); loadOrari(); loadMenu(); loadFisso(); }
+      if (on && !recupero) { $("#who").textContent = session.user.email; loadList(); loadOrari(); loadMenu(); loadFisso(); }
     }
 
     /* ---------- LOGIN / LOGOUT ---------- */
@@ -423,10 +461,57 @@
       const btn = $("#l-btn"); btn.disabled = true; $("#l-msg").textContent = "";
       const email = $("#l-email").value.trim(), password = $("#l-pw").value;
       const { error } = await sb.auth.signInWithPassword({ email, password });
-      if (error) $("#l-msg").textContent = "Accesso non riuscito. Controlla email e password.";
+      if (error) $("#l-msg").textContent = "Accesso non riuscito. Controlla email e password, oppure usa «Password dimenticata?».";
       btn.disabled = false;
     });
     logoutBtn.addEventListener("click", () => sb.auth.signOut());
+
+    /* ---------- RECUPERO PASSWORD ---------- */
+    // redirectTo esplicito: il link dell'email riporta qui, non all'indirizzo
+    // di sviluppo. Va tenuto fra i "Redirect URLs" consentiti su Supabase.
+    $("#l-forgot").addEventListener("click", async () => {
+      const email = $("#l-email").value.trim();
+      const msg = $("#l-msg");
+      if (!email) {
+        msg.className = "msg msg--err";
+        msg.textContent = "Scrivi prima la tua email qui sopra, poi premi di nuovo.";
+        return;
+      }
+      const btn = $("#l-forgot"); btn.disabled = true;
+      const { error } = await sb.auth.resetPasswordForEmail(email, {
+        redirectTo: location.origin + location.pathname,
+      });
+      msg.className = "msg " + (error ? "msg--err" : "msg--ok");
+      msg.textContent = error
+        ? errText(error)
+        : "Ti abbiamo inviato un'email con il link per scegliere una nuova password. Controlla anche lo spam.";
+      btn.disabled = false;
+    });
+
+    $("#rec-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = $("#r-btn"), msg = $("#r-msg");
+      const pw = $("#r-pw").value, pw2 = $("#r-pw2").value;
+      if (pw !== pw2) {
+        msg.className = "msg msg--err";
+        msg.textContent = "Le due password non coincidono.";
+        return;
+      }
+      btn.disabled = true; msg.textContent = "";
+      const { error } = await sb.auth.updateUser({ password: pw });
+      if (error) {
+        msg.className = "msg msg--err";
+        msg.textContent = errText(error);
+        btn.disabled = false;
+        return;
+      }
+      msg.className = "msg msg--ok";
+      msg.textContent = "Password aggiornata. ✓ Stai entrando nel pannello…";
+      inRecovery = false;
+      history.replaceState(null, "", location.pathname);
+      const { data: { session } } = await sb.auth.getSession();
+      setTimeout(() => show(session), 900);
+    });
 
     /* ---------- ANTEPRIMA IMMAGINE ---------- */
     const fileInput = $("#f-file"), previewImg = $("#f-preview");
